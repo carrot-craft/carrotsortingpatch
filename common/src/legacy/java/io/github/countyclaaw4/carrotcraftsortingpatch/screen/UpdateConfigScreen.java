@@ -65,11 +65,14 @@ public final class UpdateConfigScreen extends Screen {
                 .build();
         this.autoUpdateBox.setWidth(layout.contentWidth());
 
-        this.addRenderableWidget(autoUpdateBox);
+        // 自動更新は準備中のため、チェックボックスは表示しない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
+            this.addRenderableWidget(autoUpdateBox);
+        }
 
         this.downloadUpdateButton = Button.builder(
                 Component.translatable("screen.carrotsortingpatch.download_update"),
-                button -> downloadLatestUpdate()
+                button -> openDownloadConfirm()
         ).bounds(layout.downloadButton().x(), layout.downloadButton().y(),
                 layout.downloadButton().width(), layout.downloadButton().height()).build();
 
@@ -120,6 +123,10 @@ public final class UpdateConfigScreen extends Screen {
                 && coordinator.getLatestRelease().isPresent();
     }
 
+    private void openDownloadConfirm() {
+        this.minecraft.setScreen(new DownloadConfirmScreen(this, this::downloadLatestUpdate));
+    }
+
     private void downloadLatestUpdate() {
         config.setCheckForUpdates(checkForUpdatesBox.selected());
         config.setAutoUpdate(autoUpdateBox.selected());
@@ -154,7 +161,8 @@ public final class UpdateConfigScreen extends Screen {
                 0xFFFFFF
         );
 
-        if (autoUpdateBox != null) {
+        // 自動更新の準備ができるまで、注意書きは出さない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (autoUpdateBox != null && UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
             UpdateScreenLayout.Warning warning = layout.warning();
             UpdateScreenLayout.Bounds panel = warning.bounds();
 

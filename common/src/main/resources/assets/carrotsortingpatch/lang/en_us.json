@@ -6,6 +6,10 @@
   "screen.carrotsortingpatch.first_launch.auto_update": "Automatically download and replace on game exit",
   "screen.carrotsortingpatch.first_launch.auto_update_warning": "Auto-update replaces the mod file when Minecraft exits. Keep a backup.",
   "screen.carrotsortingpatch.download_update": "Download update",
+  "screen.carrotsortingpatch.download_confirm.title": "Confirm update",
+  "screen.carrotsortingpatch.download_confirm.warning": "This update will replace the mod JAR in the mods folder when the game exits. Installing it without checking it may cause bugs or expose you to malicious code. Proceed only if you understand the risks.",
+  "screen.carrotsortingpatch.download_confirm.confirm": "Update",
+  "screen.carrotsortingpatch.download_confirm.confirm_wait": "Update (%s s)",
 
   "toast.carrotsortingpatch.update_available.title": "CarrotSortingPatch Update Available",
   "toast.carrotsortingpatch.update_available.desc": "New version: %s — see the mods list for details",

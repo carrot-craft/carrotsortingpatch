@@ -20,6 +20,12 @@ import java.util.Properties;
  */
 public final class UpdaterConfig {
 
+    /**
+     * 自動更新の準備ができるまで false にしておく。false の間は、設定値に関係なく自動更新は動かず、
+     * 設定画面にも自動更新のチェックボックスを出さない。
+     */
+    public static final boolean AUTO_UPDATE_AVAILABLE = false;
+
     // ---- キー ----
     private static final String KEY_CHECK = "check_for_updates";
     private static final String KEY_AUTO  = "auto_update";
@@ -45,7 +51,7 @@ public final class UpdaterConfig {
     // ---- ゲッター ----
 
     public boolean isCheckForUpdates() { return checkForUpdates; }
-    public boolean isAutoUpdate()       { return autoUpdate; }
+    public boolean isAutoUpdate()       { return AUTO_UPDATE_AVAILABLE && autoUpdate; }
     public boolean isFirstLaunch()      { return firstLaunch; }
 
     // ---- セッター ----
@@ -55,7 +61,7 @@ public final class UpdaterConfig {
     }
 
     public void setAutoUpdate(boolean value) {
-        this.autoUpdate = value;
+        this.autoUpdate = AUTO_UPDATE_AVAILABLE && value;
     }
 
     // ---- ファイル I/O ----

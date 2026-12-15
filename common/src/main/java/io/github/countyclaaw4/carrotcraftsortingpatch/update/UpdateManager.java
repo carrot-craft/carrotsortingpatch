@@ -9,6 +9,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -16,8 +17,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -47,6 +50,10 @@ public final class UpdateManager {
     private static final Pattern CURRENT_ARTIFACT = Pattern.compile(
             "^(carrotsortingpatch-(?:fabric|forge|neoforge)-)[^+]+(\\+mc.+\\.jar)$");
     private static final Pattern CHECKSUM_LINE = Pattern.compile("^([0-9a-fA-F]{64})\\s+\\*?(.+?)\\s*$");
+    /** チェックサム一覧のファイル名（署名ファイルはこれに .sig を付けたもの）。 */
+    private static final String CHECKSUM_FILE = "SHA256SUMS.txt";
+    /** 署名ファイルの接尾辞（Ed25519 の署名ファイル）。JAR とチェックサムの両方に付く。 */
+    private static final String SIGNATURE_SUFFIX = ".sig";
 
     /** シャットダウン時に実行する「削除すべき旧 jar」「保存先パス（=一時ファイル）のペア」 */
     private record SwapEntry(Path oldJar, Path tempNew) {}
@@ -98,16 +105,33 @@ public final class UpdateManager {
         return CompletableFuture.supplyAsync(() -> {
             Path tempPath = modsDir.resolve(currentJarPath.getFileName() + ".new_" + info.getTagName());
             try {
-                String checksumFile = downloadText(info.getChecksumUrl());
+                if (!info.canInstall()) {
+                    throw new IOException("自動更新できる配布物（署名つき）がありません: " + info.getTagName());
+                }
+
+                // 1) チェックサム一覧の署名を、埋め込みの信頼鍵で検証する
+                byte[] checksumBytes = downloadBytes(info.getChecksumUrl());
+                String checksumSignature = downloadText(info.getChecksumSignatureUrl());
+                if (!ReleaseVerifier.isTrusted(checksumBytes, checksumSignature, TrustedKeys.embedded())) {
+                    throw new IOException("チェックサム一覧の署名を確認できません: " + info.getTagName());
+                }
+                String checksumFile = new String(checksumBytes, StandardCharsets.UTF_8);
                 String expectedChecksum = findChecksum(checksumFile, info.getFileName())
                         .orElseThrow(() -> new IOException("チェックサム一覧に対象JARがありません: " + info.getFileName()));
 
+                // 2) JAR のハッシュを確認する
                 downloadFile(info.getDownloadUrl(), tempPath, onProgress);
                 String actualChecksum = calculateSha256(tempPath);
                 if (!MessageDigest.isEqual(
                         HexFormat.of().parseHex(expectedChecksum),
                         HexFormat.of().parseHex(actualChecksum))) {
                     throw new IOException("SHA-256が一致しません: " + info.getFileName());
+                }
+
+                // 3) JAR 自身の署名を確認する（二重の確認）
+                String assetSignature = downloadText(info.getAssetSignatureUrl());
+                if (!ReleaseVerifier.isTrusted(Files.readAllBytes(tempPath), assetSignature, TrustedKeys.embedded())) {
+                    throw new IOException("JAR の署名を確認できません: " + info.getFileName());
                 }
 
                 scheduleSwap(currentJarPath, tempPath);
@@ -172,20 +196,22 @@ public final class UpdateManager {
                 : CURRENT_ARTIFACT.matcher(currentJarName);
         boolean hasArtifactVariant = currentArtifact != null && currentArtifact.matches();
         String artifactPrefix = hasArtifactVariant ? currentArtifact.group(1) : null;
-        String artifactVariant = hasArtifactVariant ? currentArtifact.group(2) : null;
+        String artifactFamily = hasArtifactVariant ? artifactFamily(currentArtifact.group(2)) : null;
         String downloadUrl = null;
         String fileName = null;
         String checksumUrl = null;
+        Map<String, String> urlsByName = new HashMap<>();
         for (String asset : assetBlock) {
             String name = extractJsonString(asset, "name");
             String url  = extractJsonString(asset, "browser_download_url");
-            if ("SHA256SUMS.txt".equals(name)) {
+            if (name != null && url != null) {
+                urlsByName.putIfAbsent(name, url);
+            }
+            if (CHECKSUM_FILE.equals(name)) {
                 checksumUrl = url;
                 continue;
             }
-            if (hasArtifactVariant && (name == null
-                    || !name.startsWith(artifactPrefix)
-                    || !name.endsWith(artifactVariant))) {
+            if (hasArtifactVariant && !isSameArtifactFamily(name, artifactPrefix, artifactFamily)) {
                 continue;
             }
             if (name != null && name.endsWith(".jar") && url != null) {
@@ -197,12 +223,33 @@ public final class UpdateManager {
         if (downloadUrl != null && fileName != null && checksumUrl != null) {
             CarrotSortingPatch.LOGGER.info(
                     "[CarrotSortingPatch] 新バージョンを検出: {} (現在: {})", tagName, currentVersion);
-            return Optional.of(new ReleaseInfo(tagName, downloadUrl, fileName, checksumUrl, releaseBody));
+            String assetSignatureUrl = urlsByName.get(fileName + SIGNATURE_SUFFIX);
+            String checksumSignatureUrl = urlsByName.get(CHECKSUM_FILE + SIGNATURE_SUFFIX);
+            return Optional.of(new ReleaseInfo(tagName, downloadUrl, fileName, checksumUrl, releaseBody,
+                    assetSignatureUrl, checksumSignatureUrl));
         }
 
         CarrotSortingPatch.LOGGER.warn(
                 "[CarrotSortingPatch] リリース {} に対応JARまたはSHA256SUMS.txtがありません", tagName);
         return Optional.empty();
+    }
+
+    /**
+     * 対応するMCの系統を表す接頭辞を返す（"+mc26.1-26.4" → "26."、"+mc1.21.11" → "1."）。
+     * 対応範囲の表記（26.1-26.4 など）が変わっても、同じ系統の成果物を見つけられるようにするため。
+     */
+    static String artifactFamily(String mcLabel) {
+        String label = mcLabel.startsWith("+mc") ? mcLabel.substring(3) : mcLabel;
+        int dot = label.indexOf('.');
+        return dot < 0 ? label : label.substring(0, dot + 1);
+    }
+
+    /** 成果物名が、同じローダーで同じ系統（例: 26.x）の JAR かどうか。 */
+    static boolean isSameArtifactFamily(String assetName, String prefix, String family) {
+        return assetName != null
+                && assetName.endsWith(".jar")
+                && assetName.startsWith(prefix)
+                && assetName.contains("+mc" + family);
     }
 
     static Optional<String> findChecksum(String checksumFile, String fileName) {
@@ -323,6 +370,10 @@ public final class UpdateManager {
     }
 
     private static String downloadText(String url) throws IOException, InterruptedException {
+        return new String(downloadBytes(url), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] downloadBytes(String url) throws IOException, InterruptedException {
         HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.ALWAYS)
                 .connectTimeout(TIMEOUT)
@@ -333,9 +384,9 @@ public final class UpdateManager {
                 .timeout(TIMEOUT)
                 .GET()
                 .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) {
-            throw new IOException("チェックサムのダウンロード失敗: HTTP " + response.statusCode());
+            throw new IOException("ダウンロード失敗: HTTP " + response.statusCode());
         }
         return response.body();
     }

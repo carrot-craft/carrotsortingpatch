@@ -9,7 +9,11 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
+import java.lang.invoke.MethodHandles;
+
 public class FirstLaunchScreen extends Screen {
+    private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
+
 
     private static final Component TITLE =
             Component.translatable("screen.carrotsortingpatch.first_launch.title");
@@ -57,7 +61,10 @@ public class FirstLaunchScreen extends Screen {
                 .selected(config.isAutoUpdate())
                 .build();
         this.autoUpdateBox.setWidth(layout.contentWidth());
-        this.addRenderableWidget(autoUpdateBox);
+        // 自動更新は準備中のため、チェックボックスは表示しない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
+            this.addRenderableWidget(autoUpdateBox);
+        }
 
         UpdateScreenLayout.Bounds button = layout.button();
         this.addRenderableWidget(Button.builder(CommonComponents.GUI_OK, btn -> saveAndClose())
@@ -80,11 +87,19 @@ public class FirstLaunchScreen extends Screen {
         }
     }
 
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    private void drawScreen(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, this.width, this.height, 0xA0000000);
         renderPanel(graphics);
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+    }
+
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        drawScreen(graphics);
+        ScreenRenderCompat.superExtract(LOOKUP, this, graphics, 0, 0, 0.0F);
+    }
+
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        drawScreen(graphics);
+        ScreenRenderCompat.superExtract(LOOKUP, this, graphics, mouseX, mouseY, partialTick);
     }
 
     private void renderPanel(GuiGraphicsExtractor graphics) {
@@ -103,6 +118,8 @@ public class FirstLaunchScreen extends Screen {
                     description2Y + i * this.font.lineHeight, 0xFFCCCCCC);
         }
 
+        // 自動更新の準備ができるまで、注意書きは出さない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
         UpdateScreenLayout.Warning warning = layout.warning();
         UpdateScreenLayout.Bounds warningPanel = warning.bounds();
         if (warningPanel.height() >= 12 + this.font.lineHeight) {
@@ -115,6 +132,7 @@ public class FirstLaunchScreen extends Screen {
         for (int i = 0; i < warning.lines().size(); i++) {
             graphics.text(this.font, warning.lines().get(i), warningPanel.x() + 10,
                     warning.descriptionY() + i * warning.lineHeight(), 0xFFE0A0A0);
+        }
         }
     }
 

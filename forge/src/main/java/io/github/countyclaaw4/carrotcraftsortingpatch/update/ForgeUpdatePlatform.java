@@ -43,30 +43,40 @@ public final class ForgeUpdatePlatform implements UpdatePlatform {
 
     @Override
     public void showUpdateToast(String newVersion) {
-        TitleScreenToast.show(
+        runOnClient(() -> TitleScreenToast.show(
                 Component.translatable("toast.carrotsortingpatch.update_available.title"),
-                Component.translatable("toast.carrotsortingpatch.update_available.desc", newVersion));
+                Component.translatable("toast.carrotsortingpatch.update_available.desc", newVersion)));
     }
 
     @Override
     public void showDownloadStartToast() {
-        TitleScreenToast.show(
+        runOnClient(() -> TitleScreenToast.show(
                 Component.translatable("toast.carrotsortingpatch.download_start.title"),
-                Component.translatable("toast.carrotsortingpatch.download_start.desc"));
+                Component.translatable("toast.carrotsortingpatch.download_start.desc")));
     }
 
     @Override
     public void showDownloadCompleteToast() {
-        TitleScreenToast.show(
+        runOnClient(() -> TitleScreenToast.show(
                 Component.translatable("toast.carrotsortingpatch.download_complete.title"),
-                Component.translatable("toast.carrotsortingpatch.download_complete.desc"));
+                Component.translatable("toast.carrotsortingpatch.download_complete.desc")));
     }
 
     @Override
     public void showDownloadFailedToast() {
-        TitleScreenToast.show(
+        runOnClient(() -> TitleScreenToast.show(
                 Component.translatable("toast.carrotsortingpatch.download_failed.title"),
-                Component.translatable("toast.carrotsortingpatch.download_failed.desc"));
+                Component.translatable("toast.carrotsortingpatch.download_failed.desc")));
+    }
+
+    private static void runOnClient(Runnable task) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc != null) {
+            mc.execute(task);
+        } else {
+            // 極稀に Minecraft 未生成の場合。通常は更新検出時点では存在する
+            task.run();
+        }
     }
 
     @Override

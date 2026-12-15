@@ -20,8 +20,8 @@ jobs:
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
 
-  build-and-test:
-    name: ${{ matrix.era }} (${{ matrix.mc }})
+  build:
+    name: ${{ matrix.name }}
     needs: validate-wrapper
     runs-on: ubuntu-latest
     permissions:
@@ -30,18 +30,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - era: modern
-            mc: '26.1.2'
-            release: true
-          - era: modern
-            mc: '26.2'
-            release: false
-          - era: modern
-            mc: '26.3'
-            release: false
-          - era: legacy
-            mc: '1.21.11'
-            release: true
+          # legacy（1.21.11）: 3 ローダーの jar を作り、3 つともテストする
+          - name: legacy
+            projects: fabric-legacy,neoforge-legacy,forge-legacy
+            tasks: :fabric-legacy:remapOrJar :neoforge-legacy:remapOrJar :forge-legacy:remapOrJar :fabric-legacy:test :neoforge-legacy:test :forge-legacy:test
+          # modern（既定の版）: テストは fabric の 1 回だけ（common のテストは 1 回で足りる）
+          - name: modern-fabric
+            projects: fabric
+            tasks: :fabric:remapOrJar :fabric:test
+          - name: modern-neoforge
+            projects: neoforge
+            tasks: :neoforge:remapOrJar
+          - name: modern-forge
+            projects: forge
+            tasks: :forge:remapOrJar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,102 +60,163 @@ jobs:
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: .gradle/loom-cache
-          key: ${{ runner.os }}-loom-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
+          key: ${{ runner.os }}-loom-${{ matrix.name }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        if: matrix.era == 'modern'
         with:
           path: |
             neoforge/build/tmp/createMinecraftArtifacts
             neoforge/build/moddev/artifacts
-          key: ${{ runner.os }}-moddev-modern-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
-      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        if: matrix.era == 'legacy'
-        with:
-          path: |
             neoforge-legacy/build/tmp/createMinecraftArtifacts
             neoforge-legacy/build/moddev/artifacts
-          key: ${{ runner.os }}-moddev-legacy-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
+          key: ${{ runner.os }}-moddev-${{ matrix.name }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: .gradle/mavenizer
-          key: ${{ runner.os }}-mavenizer-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
+          key: ${{ runner.os }}-mavenizer-${{ matrix.name }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
 
-      - name: modern をビルド・収集・検証
-        if: matrix.era == 'modern'
+      - name: ビルドとテスト（jar は各構成で 1 回だけ作る）
         run: |
           set -euo pipefail
+          ./gradlew --no-daemon --parallel --configure-on-demand --build-cache ${{ matrix.tasks }}
 
-          ./gradlew --no-daemon --parallel --configure-on-demand --build-cache \
-            :fabric:remapOrJar :neoforge:remapOrJar :forge:remapOrJar -Pmc=${{ matrix.mc }}
-
-          if [ '${{ matrix.release }}' = 'true' ]; then
-            ./gradlew --no-daemon --build-cache collectReleaseJars -Pmc=${{ matrix.mc }}
-            (cd build/release && sha256sum ./*.jar | tee /tmp/pre-test.sha256 && sha256sum -c SHA256SUMS.txt)
-          fi
-
-          ./gradlew --no-daemon --parallel --configure-on-demand --build-cache \
-            :fabric:test :neoforge:test :forge:test -Pmc=${{ matrix.mc }}
-
-          if [ '${{ matrix.release }}' = 'true' ]; then
-            (cd build/release && sha256sum ./*.jar | diff /tmp/pre-test.sha256 -)
-          fi
-
-      - name: legacy をビルド・収集・検証
-        if: matrix.era == 'legacy'
-        run: |
-          set -euo pipefail
-
-          ./gradlew --no-daemon --parallel --configure-on-demand --build-cache \
-            :fabric-legacy:remapOrJar :neoforge-legacy:remapOrJar :forge-legacy:remapOrJar
-
-          if [ '${{ matrix.release }}' = 'true' ]; then
-            ./gradlew --no-daemon --build-cache collectReleaseJars
-            (cd build/release && sha256sum ./*.jar | tee /tmp/pre-test.sha256 && sha256sum -c SHA256SUMS.txt)
-          fi
-
-          ./gradlew --no-daemon --parallel --configure-on-demand --build-cache \
-            :fabric-legacy:test :neoforge-legacy:test :forge-legacy:test
-
-          if [ '${{ matrix.release }}' = 'true' ]; then
-            (cd build/release && sha256sum ./*.jar | diff /tmp/pre-test.sha256 -)
-          fi
+      - name: 成果物を書き出す（ビルドはしない。検証ジョブとリリースで同じ jar を使う）
+        run: ./gradlew --no-daemon --configure-on-demand writeReleaseEntries -PreleaseProjects=${{ matrix.projects }}
 
       - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         if: github.ref == 'refs/heads/main'
         with:
           path: .gradle/loom-cache
-          key: ${{ runner.os }}-loom-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
+          key: ${{ runner.os }}-loom-${{ matrix.name }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
       - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        if: github.ref == 'refs/heads/main' && matrix.era == 'modern'
+        if: github.ref == 'refs/heads/main'
         with:
           path: |
             neoforge/build/tmp/createMinecraftArtifacts
             neoforge/build/moddev/artifacts
-          key: ${{ runner.os }}-moddev-modern-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
-      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        if: github.ref == 'refs/heads/main' && matrix.era == 'legacy'
-        with:
-          path: |
             neoforge-legacy/build/tmp/createMinecraftArtifacts
             neoforge-legacy/build/moddev/artifacts
-          key: ${{ runner.os }}-moddev-legacy-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
+          key: ${{ runner.os }}-moddev-${{ matrix.name }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
       - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         if: github.ref == 'refs/heads/main'
         with:
           path: .gradle/mavenizer
-          key: ${{ runner.os }}-mavenizer-${{ matrix.mc }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
+          key: ${{ runner.os }}-mavenizer-${{ matrix.name }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'versions/*.properties') }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.release
         with:
-          name: release-${{ matrix.era }}
+          name: jars-${{ matrix.name }}
           path: build/release/
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-versions:
+    name: 全版の検証（ビルド済み jar を使い回す）
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      ASM_VERSION: '9.11'
+      ASM_SHA256: 5fe3b469b8646e5bc53a897840952d63b712d4923d2a7a26aebc585f1fec7676
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: jars-modern-*
+          path: jars/
+          merge-multiple: true
+
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: mc/
+          key: minecraft-client-${{ runner.os }}-${{ hashFiles('versions/*.properties', '.github/scripts/fetch-minecraft-client.sh') }}
+
+      - name: 検証の材料をそろえる（ASM・版ごとの Minecraft の client jar）
+        run: |
+          set -euo pipefail
+          curl -fsSL -o asm.jar "https://repo1.maven.org/maven2/org/ow2/asm/asm/${ASM_VERSION}/asm-${ASM_VERSION}.jar"
+          echo "${ASM_SHA256}  asm.jar" | sha256sum -c -
+          for mc in $(python3 .github/scripts/list-modern-versions.py --lines); do
+            if [ ! -f "mc/${mc}/client.jar" ]; then
+              .github/scripts/fetch-minecraft-client.sh "${mc}" "mc/${mc}/client.jar"
+            fi
+          done
+
+      - name: 3 ローダーの jar を、全版の Minecraft と照合する（コンパイルはしない）
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          jars=(jars/*.jar)
+          if [ "${#jars[@]}" -ne 3 ]; then
+            echo "modern の jar が 3 個ではありません: ${#jars[@]} 個" >&2
+            ls -la jars/
+            exit 1
+          fi
+          for mc in $(python3 .github/scripts/list-modern-versions.py --lines); do
+            for jar in "${jars[@]}"; do
+              echo "== Minecraft ${mc}: ${jar}"
+              java -Dstdout.encoding=UTF-8 -Dfile.encoding=UTF-8 \
+                -cp asm.jar tools/jarcheck/JarCheck.java "${jar}" "mc/${mc}/client.jar" "${mc}"
+            done
+          done
+
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: mc/
+          key: minecraft-client-${{ runner.os }}-${{ hashFiles('versions/*.properties', '.github/scripts/fetch-minecraft-client.sh') }}
+
+  collect:
+    name: 成果物を集める（ビルドはしない）
+    needs: [build, verify-versions]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: jars-*
+          path: release/
+          merge-multiple: true
+
+      - name: SHA256SUMS.txt とリリース表を作る
+        run: |
+          set -euo pipefail
+          cd release
+          jar_count="$(ls ./*.jar | wc -l)"
+          if [ "$jar_count" -ne 6 ]; then
+            echo "jar が ${jar_count} 個です（6 個のはず）" >&2
+            ls -la
+            exit 1
+          fi
+          cat RELEASE_ENTRY-*.tsv > RELEASE_TABLE.tsv
+          rm -f RELEASE_ENTRY-*.tsv
+          if [ "$(wc -l < RELEASE_TABLE.tsv)" -ne 6 ]; then
+            echo "リリース表が 6 行ではありません" >&2
+            cat RELEASE_TABLE.tsv
+            exit 1
+          fi
+          sha256sum *.jar > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-collected
+          path: release/
           if-no-files-found: error
 
   release-assets:
     name: リリース成果物とノートの作成
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build-and-test
+    needs: collect
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -164,7 +227,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-*
+          pattern: release-collected
           path: release/
           merge-multiple: true
 
@@ -192,26 +255,32 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          find_jar() {
-            local pattern="$1"
-            local matches=(release/$pattern)
-            if [[ ${#matches[@]} -ne 1 || ! -f "${matches[0]}" ]]; then
-              echo "jar が1つ見つかりません: $pattern" >&2
-              return 1
-            fi
-            printf '%s' "${matches[0]##*/}"
-          }
-
           asset_url() {
             printf 'https://github.com/%s/releases/download/%s/%s' "$GITHUB_REPOSITORY" "$TAG" "$1"
           }
 
-          fabric_modern="$(find_jar '*-fabric-*+mc26.1-26.3.jar')"   || exit 1
-          neoforge_modern="$(find_jar '*-neoforge-*+mc26.1-26.3.jar')" || exit 1
-          forge_modern="$(find_jar '*-forge-*+mc26.1-26.3.jar')"      || exit 1
-          fabric_legacy="$(find_jar '*-fabric-*+mc1.21.11.jar')"      || exit 1
-          neoforge_legacy="$(find_jar '*-neoforge-*+mc1.21.11.jar')"  || exit 1
-          forge_legacy="$(find_jar '*-forge-*+mc1.21.11.jar')"        || exit 1
+          table=release/RELEASE_TABLE.tsv
+          if [ ! -f "$table" ]; then
+            echo "RELEASE_TABLE.tsv がありません（collectReleaseJars が作るはず）" >&2
+            exit 1
+          fi
+
+          # 系統（modern / legacy）ごとに 1 行。列は Fabric・NeoForge・Forge の順
+          rows=""
+          for era in $(awk -F'\t' '!seen[$1]++ {print $1}' "$table"); do
+            files=()
+            for loader in fabric neoforge forge; do
+              match="$(awk -F'\t' -v e="$era" -v l="$loader" '$1==e && $2==l {print $3}' "$table")"
+              if [ -z "$match" ] || [ "$(printf '%s\n' "$match" | wc -l)" -ne 1 ]; then
+                echo "表に ${era}/${loader} の jar が1つありません" >&2
+                exit 1
+              fi
+              files+=("$match")
+            done
+            mc_label="$(printf '%s' "${files[0]}" | sed -E 's/.*\+mc(.*)\.jar$/\1/')"
+            java="$(awk -F'\t' -v e="$era" '$1==e {print $4; exit}' "$table")"
+            rows+="| ${mc_label}（Java ${java}） | [${files[0]}]($(asset_url "${files[0]}")) | [${files[1]}]($(asset_url "${files[1]}")) | [${files[2]}]($(asset_url "${files[2]}")) |"$'\n'
+          done
 
           cat > release/RELEASE_NOTES.md <<EOF
           ## どの jar を使うか
@@ -220,8 +289,7 @@ jobs:
 
           | Minecraft | Fabric | NeoForge | Forge |
           |---|---|---|---|
-          | 1.21.11（Java 21） | [${fabric_legacy}]($(asset_url "$fabric_legacy")) | [${neoforge_legacy}]($(asset_url "$neoforge_legacy")) | [${forge_legacy}]($(asset_url "$forge_legacy")) |
-          | 26.1 ～ 26.3（Java 25） | [${fabric_modern}]($(asset_url "$fabric_modern")) | [${neoforge_modern}]($(asset_url "$neoforge_modern")) | [${forge_modern}]($(asset_url "$forge_modern")) |
+          ${rows}
 
           守れるソート Mod は、Inventory Profiles Next と ClientSort です（ClientSort は Fabric と NeoForge のみ）。それ以外でも、クリックを直接送る Mod は止められます。詳しい仕組みと制限は README を見てください。
 

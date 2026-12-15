@@ -120,6 +120,16 @@ public final class UpdateCoordinator {
     }
 
     private void startAutoDownload(ReleaseInfo info) {
+        if (!VersionComparator.isNewer(platform.getCurrentVersion(), info.getTagName())) {
+            CarrotSortingPatch.LOGGER.warn("[CarrotSortingPatch] リリース {} は現在の版 {} より新しくないため、インストールしません",
+                    info.getTagName(), platform.getCurrentVersion());
+            return;
+        }
+        if (!info.canInstall()) {
+            CarrotSortingPatch.LOGGER.warn("[CarrotSortingPatch] リリース {} に自動更新できる配布物（署名つき）がありません", info.getTagName());
+            platform.showDownloadFailedToast();
+            return;
+        }
         Optional<Path> jarOpt = platform.getCurrentJarPath();
         if (jarOpt.isEmpty()) {
             CarrotSortingPatch.LOGGER.warn("[CarrotSortingPatch] 現在の jar パスを取得できません。自動更新をスキップします。");

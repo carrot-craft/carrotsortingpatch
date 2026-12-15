@@ -10,7 +10,11 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
+import java.lang.invoke.MethodHandles;
+
 public final class UpdateConfigScreen extends Screen {
+    private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
+
 
     private static final Component TITLE =
             Component.translatable("screen.carrotsortingpatch.first_launch.title");
@@ -69,11 +73,14 @@ public final class UpdateConfigScreen extends Screen {
                 .build();
         this.autoUpdateBox.setWidth(layout.contentWidth());
 
-        this.addRenderableWidget(autoUpdateBox);
+        // 自動更新は準備中のため、チェックボックスは表示しない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
+            this.addRenderableWidget(autoUpdateBox);
+        }
 
         this.downloadUpdateButton = Button.builder(
                 Component.translatable("screen.carrotsortingpatch.download_update"),
-                button -> downloadLatestUpdate()
+                button -> openDownloadConfirm()
         ).bounds(layout.downloadButton().x(), layout.downloadButton().y(),
                 layout.downloadButton().width(), layout.downloadButton().height()).build();
 
@@ -117,11 +124,15 @@ public final class UpdateConfigScreen extends Screen {
 
         UpdateCoordinator coordinator = UpdateCoordinator.getInstance();
 
-        downloadUpdateButton.visible = !downloadStarted
+        ScreenRenderCompat.setWidgetVisible(downloadUpdateButton, !downloadStarted
                 && checkForUpdatesBox.selected()
                 && !autoUpdateBox.selected()
                 && coordinator != null
-                && coordinator.getLatestRelease().isPresent();
+                && coordinator.getLatestRelease().isPresent());
+    }
+
+    private void openDownloadConfirm() {
+        this.minecraft.setScreenAndShow(new DownloadConfirmScreen(this, this::downloadLatestUpdate));
     }
 
     private void downloadLatestUpdate() {
@@ -137,13 +148,7 @@ public final class UpdateConfigScreen extends Screen {
         }
     }
 
-    @Override
-    public void extractRenderState(
-            GuiGraphicsExtractor graphics,
-            int mouseX,
-            int mouseY,
-            float partialTick
-    ) {
+    private void drawScreen(GuiGraphicsExtractor graphics) {
         graphics.fill(
                 0, 0,
                 this.width, this.height,
@@ -158,7 +163,8 @@ public final class UpdateConfigScreen extends Screen {
                 0xFFFFFF
         );
 
-        if (autoUpdateBox != null) {
+        // 自動更新の準備ができるまで、注意書きは出さない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (autoUpdateBox != null && UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
             UpdateScreenLayout.Warning warning = layout.warning();
             UpdateScreenLayout.Bounds panel = warning.bounds();
 
@@ -203,12 +209,16 @@ public final class UpdateConfigScreen extends Screen {
             }
         }
 
-        super.extractRenderState(
-                graphics,
-                mouseX,
-                mouseY,
-                partialTick
-        );
+    }
+
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        drawScreen(graphics);
+        ScreenRenderCompat.superExtract(LOOKUP, this, graphics, 0, 0, 0.0F);
+    }
+
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        drawScreen(graphics);
+        ScreenRenderCompat.superExtract(LOOKUP, this, graphics, mouseX, mouseY, partialTick);
     }
 
     @Override

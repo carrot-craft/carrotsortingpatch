@@ -57,7 +57,10 @@ public class FirstLaunchScreen extends Screen {
                 .selected(config.isAutoUpdate())
                 .build();
         this.autoUpdateBox.setWidth(layout.contentWidth());
-        this.addRenderableWidget(autoUpdateBox);
+        // 自動更新は準備中のため、チェックボックスは表示しない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
+            this.addRenderableWidget(autoUpdateBox);
+        }
 
         UpdateScreenLayout.Bounds button = layout.button();
         this.addRenderableWidget(Button.builder(CommonComponents.GUI_OK, btn -> saveAndClose())
@@ -101,6 +104,8 @@ public class FirstLaunchScreen extends Screen {
                     description2Y + i * this.font.lineHeight, 0xFFCCCCCC);
         }
 
+        // 自動更新の準備ができるまで、注意書きは出さない（UpdaterConfig.AUTO_UPDATE_AVAILABLE）
+        if (UpdaterConfig.AUTO_UPDATE_AVAILABLE) {
         UpdateScreenLayout.Warning warning = layout.warning();
         UpdateScreenLayout.Bounds warningPanel = warning.bounds();
         if (warningPanel.height() >= 12 + this.font.lineHeight) {
@@ -113,6 +118,7 @@ public class FirstLaunchScreen extends Screen {
         for (int i = 0; i < warning.lines().size(); i++) {
             graphics.drawString(this.font, warning.lines().get(i), warningPanel.x() + 10,
                     warning.descriptionY() + i * warning.lineHeight(), 0xFFE0A0A0);
+        }
         }
     }
 
