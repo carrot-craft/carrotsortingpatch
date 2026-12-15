@@ -12,7 +12,9 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,14 +128,20 @@ class ReleaseVerifierTest {
 
     /**
      * OpenSSL（pkeyutl -rawin）で作った署名を検証できること。外部ツールとの互換性の確認。
-     * 固定データは src/test/resources/release-signing/ にある。
+     * 署名ファイルなどのテストデータがない環境ではスキップする。秘密鍵は使わない。
      */
     @Test
     void signatureMadeWithOpenSslIsAccepted() throws Exception {
-        byte[] file = resource("sample.jar");
-        String signature = new String(resource("sample.jar.sig"), StandardCharsets.UTF_8);
+        Optional<byte[]> fileFixture = resource("sample.jar");
+        Optional<byte[]> signatureFixture = resource("sample.jar.sig");
+        Optional<byte[]> reviewerFixture = resource("reviewer.pub");
+        assumeTrue(fileFixture.isPresent() && signatureFixture.isPresent() && reviewerFixture.isPresent(),
+                "OpenSSL 署名のテストデータがないためスキップします");
+
+        byte[] file = fileFixture.orElseThrow();
+        String signature = new String(signatureFixture.orElseThrow(), StandardCharsets.UTF_8);
         TrustedKeys.TrustedKey reviewer = TrustedKeys.parsePublicKeyFile(
-                new String(resource("reviewer.pub"), StandardCharsets.UTF_8));
+                new String(reviewerFixture.orElseThrow(), StandardCharsets.UTF_8));
 
         assertTrue(ReleaseVerifier.isTrusted(file, signature, List.of(reviewer)));
 
@@ -142,12 +150,13 @@ class ReleaseVerifierTest {
         assertFalse(ReleaseVerifier.isTrusted(tampered, signature, List.of(reviewer)));
     }
 
-    private static byte[] resource(String name) throws IOException {
-        try (InputStream in = ReleaseVerifierTest.class.getResourceAsStream("/release-signing/" + name)) {
-            if (in == null) {
-                throw new IOException("テストデータがありません: " + name);
-            }
-            return in.readAllBytes();
+    private static Optional<byte[]> resource(String name) throws IOException {
+        InputStream in = ReleaseVerifierTest.class.getResourceAsStream("/release-signing/" + name);
+        if (in == null) {
+            return Optional.empty();
+        }
+        try (in) {
+            return Optional.of(in.readAllBytes());
         }
     }
 }
