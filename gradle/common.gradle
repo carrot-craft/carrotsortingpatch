@@ -1,18 +1,34 @@
 // 6 つのローダー構成（fabric / neoforge / forge × modern / legacy）が共通で読み込む設定。
 // 読み込む前に、各 build.gradle で ext.loader と ext.era を設定しておくこと。
-//   modern = Minecraft 26.1〜26.3（難読化なし・Java 25）
+//   modern = Minecraft 26.1〜26.4（難読化なし・Java 25）
 //   legacy = Minecraft 1.21.11（難読化あり・Java 21）
+
+// modern の対応範囲は versions/ にある版から決める。
+// 版のファイル（例: 27.1.properties）を足すだけで、ラベルと対応範囲が 27.x・28.x… まで広がる。
+def modernVersionProps = rootProject.file('versions').listFiles()
+        .findAll { it.name.endsWith('.properties') && it.name != '1.21.11.properties' }
+        .collect { f -> def p = new Properties(); f.withReader('UTF-8') { p.load(it) }; p }
+def versionParts = { String v -> v.tokenize('.').collect { (it =~ /\d+/)[0] as int } }
+// 比較用の数値（メジャー×1000＋マイナー）。26.4 → 26004、27.1 → 27001
+def versionKey = { List parts -> parts[0] * 1000 + parts[1] }
+def modernMin = modernVersionProps.collect { versionParts(it.getProperty('minecraft_version')) }.min { versionKey(it) }
+def modernMax = modernVersionProps.collect { versionParts(it.getProperty('minecraft_version')) }.max { versionKey(it) }
+def modernUpper = "${modernMax[0]}.${modernMax[1] + 1}"
+def modernLabel = "${modernMin[0]}.${modernMin[1]}-${modernMax[0]}.${modernMax[1]}"
+def modernForgeMajors = modernVersionProps.findAll { it.getProperty('forge_version') }
+        .collect { (it.getProperty('forge_version') =~ /\d+/)[0] as int }
+def modernForgeUpper = (modernForgeMajors ? modernForgeMajors.max() : 67) + 1
 
 def eraConfigs = [
         modern: [
-                label          : '26.1-26.3',
+                label          : modernLabel,
                 java           : 25,
-                mcFabric       : '>=26.1 <26.4',
-                mcMaven        : '[26.1,26.4)',
+                mcFabric       : ">=${modernMin[0]}.${modernMin[1]} <${modernUpper}",
+                mcMaven        : "[${modernMin[0]}.${modernMin[1]},${modernUpper})",
                 fabricLoaderMin: '0.19.0',
                 neoLoaderRange : '[11,)',
-                neoDepRange    : '[26.1.0.19-beta,26.4)',
-                forgeSpecRange : '[62,67)',
+                neoDepRange    : "[26.1.0.19-beta,${modernUpper})",
+                forgeSpecRange : "[62,${modernForgeUpper})",
         ],
         legacy: [
                 label          : '1.21.11',
@@ -51,6 +67,11 @@ sourceSets {
     }
     test {
         java.srcDirs = ['../common/src/test/java']
+        resources.srcDirs = ['../common/src/test/resources']
+        // CarrotMixinPlugin のテストは Mixin の型を使うため、Mixin がテストに入る Fabric だけで実行する
+        if (loader != 'fabric') {
+            java.exclude '**/mixin/CarrotMixinPluginTest*'
+        }
     }
 }
 if (loader == 'fabric') {
@@ -109,15 +130,21 @@ tasks.withType(Jar).configureEach {
 // Mixin は require = 0（見つからなくても起動はできる）にしているので、Minecraft 側で名前や引数が
 // 変わると、保護が黙って効かなくなる。それをビルドの時点で失敗にして気づけるようにする。
 // ---------------------------------------------------------------------------------------------
+// 26.4 以降は一部の API の引数が変わる（TitleScreen の描画、slotClicked の SlotWidget 化）
+def mcParts = vp.minecraft_version.tokenize('.')*.toInteger()
+def modernAtLeast264 = mcParts[0] > 26 || (mcParts[0] == 26 && mcParts[1] >= 4)
 def clickType = (era == 'legacy') ? 'net/minecraft/world/inventory/ClickType' : 'net/minecraft/world/inventory/ContainerInput'
 def gameModeMethod = (era == 'legacy') ? 'handleInventoryMouseClick' : 'handleContainerInput'
 
 // クラス → [メソッド名+記述子 or フィールド名]
+def slotClickedParam = (era != 'legacy' && modernAtLeast264)
+        ? 'Lnet/minecraft/client/gui/components/inventory/SlotWidget;'
+        : 'Lnet/minecraft/world/inventory/Slot;'
 def expectedMixinTargets = [
         'net/minecraft/client/gui/screens/inventory/AbstractContainerScreen': [
                 'method:containerTick()V',
                 'method:onClose()V',
-                "method:slotClicked(Lnet/minecraft/world/inventory/Slot;II" + "L${clickType};)V",
+                "method:slotClicked(" + slotClickedParam + "II" + "L${clickType};)V",
                 'field:menu',
         ],
         'net/minecraft/client/multiplayer/MultiPlayerGameMode'             : [
@@ -125,9 +152,32 @@ def expectedMixinTargets = [
         ],
 ]
 
+def titleScreenRenderMethod = (era == 'legacy')
+    ? 'render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V'
+    : (modernAtLeast264
+        ? 'extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V'
+        : 'extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V')
+expectedMixinTargets['net/minecraft/client/gui/screens/TitleScreen'] = ["method:${titleScreenRenderMethod}"]
+def screenTransitionMethod = (era == 'legacy')
+    ? 'setScreen(Lnet/minecraft/client/gui/screens/Screen;)V'
+    : 'setScreenAndShow(Lnet/minecraft/client/gui/screens/Screen;)V'
+expectedMixinTargets['net/minecraft/client/Minecraft'] = ["method:${screenTransitionMethod}"]
+
+if (loader == 'fabric') {
+    expectedMixinTargets['net/minecraft/client/gui/screens/TitleScreen'] = [
+            'method:init()V',
+    ]
+} else if (loader == 'forge') {
+    expectedMixinTargets['net/minecraftforge/fml/VersionChecker'] = [
+            'method:getResult(Lnet/minecraftforge/forgespi/language/IModInfo;)Lnet/minecraftforge/fml/VersionChecker$CheckResult;',
+    ]
+} else if (loader == 'neoforge') {
+    // VersionChecker Mixin は廃止（NeoForgeVersionCheckerBridge に移行）
+}
+
 tasks.register('verifyMixinTargets') {
     group = 'verification'
-    description = 'Mixin の対象がバニラの Minecraft に実在するか検証する'
+    description = 'Mixin の対象がビルド対象に実在するか検証する'
     def classpath = configurations.named('compileClasspath')
     inputs.files(classpath)
     doLast {
@@ -166,9 +216,9 @@ tasks.register('verifyMixinTargets') {
             }
         }
         if (!problems.isEmpty()) {
-            throw new GradleException("Mixin の対象が Minecraft ${vp.minecraft_version} に見つかりません:\n  " + problems.join('\n  '))
+            throw new GradleException("Mixin の対象が ${loader} / Minecraft ${vp.minecraft_version} に見つかりません:\n  " + problems.join('\n  '))
         }
-        println "Mixin の対象を確認しました (Minecraft ${vp.minecraft_version}, ${expectedMixinTargets.values().flatten().size()} 件)"
+        println "Mixin の対象を確認しました (${loader} / Minecraft ${vp.minecraft_version}, ${expectedMixinTargets.values().flatten().size()} 件)"
     }
 }
 

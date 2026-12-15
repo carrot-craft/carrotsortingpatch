@@ -8,6 +8,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
+ * 26.1〜26.3 用（slotClicked の引数の型まで指定する）。26.4 以降は ClickGuardScreen264Mixin を使う。
+ * 版の判定は CarrotMixinPlugin が行う。
+ *
  * 人のクリック（マウス・キー）は必ず画面の slotClicked を通る。その間だけ「人の操作」と印を付ける。
  * 印が無いまま保護スロットへ来るクリック（ソート Mod などの自動操作）は ClickGuardGameModeMixin が止める。
  */
@@ -16,12 +19,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value = AbstractContainerScreen.class, priority = 2000)
 public abstract class ClickGuardScreenMixin {
 
-    @Inject(method = "slotClicked", at = @At("HEAD"), require = 0)
+    @Inject(method = "slotClicked(Lnet/minecraft/world/inventory/Slot;IILnet/minecraft/world/inventory/ContainerInput;)V", at = @At("HEAD"), require = 0)
     private void carrotSortingPatch$enterUserClick(CallbackInfo ci) {
         ClickGuard.enterUserClick();
     }
 
-    @Inject(method = "slotClicked", at = @At("RETURN"), require = 0)
+    @Inject(method = "slotClicked(Lnet/minecraft/world/inventory/Slot;IILnet/minecraft/world/inventory/ContainerInput;)V", at = @At("RETURN"), require = 0)
     private void carrotSortingPatch$exitUserClick(CallbackInfo ci) {
         ClickGuard.exitUserClick();
     }
