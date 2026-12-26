@@ -116,7 +116,8 @@ public final class UpdateConfigScreen extends Screen {
 
         UpdateCoordinator coordinator = UpdateCoordinator.getInstance();
 
-        downloadUpdateButton.visible = !downloadStarted
+        downloadUpdateButton.visible = UpdaterConfig.AUTO_UPDATE_AVAILABLE
+                && !downloadStarted
                 && checkForUpdatesBox.selected()
                 && !autoUpdateBox.selected()
                 && coordinator != null
