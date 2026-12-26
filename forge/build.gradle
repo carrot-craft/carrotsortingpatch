@@ -26,5 +26,11 @@ dependencies {
     implementation minecraft.dependency("net.minecraftforge:forge:${vp.minecraft_version}-${vp.forge_version}")
 }
 
+jar {
+    manifest {
+        attributes 'MixinConfigs': 'carrotsortingpatch.mixins.json'
+    }
+}
+
 ext.releaseJar = tasks.named('jar').flatMap { it.archiveFile }
 tasks.register('remapOrJar') { dependsOn tasks.named('jar') }
