@@ -13,3 +13,6 @@ runs/
 .idea/
 *.iml
 .vscode/
+common/src/test/resources/release-signing/sample.jar
+common/src/test/resources/release-signing/sample.jar.sig
+common/src/test/resources/release-signing/reviewer.pub

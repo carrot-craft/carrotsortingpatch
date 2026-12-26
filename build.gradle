@@ -1,7 +1,7 @@
 plugins {
     id 'base'
-    id 'net.fabricmc.fabric-loom' version '1.18.4' apply false
-    id 'net.fabricmc.fabric-loom-remap' version '1.18.4' apply false
+    id 'net.fabricmc.fabric-loom' version '1.20.2' apply false
+    id 'net.fabricmc.fabric-loom-remap' version '1.20.2' apply false
     id 'net.neoforged.moddev' version '2.0.148' apply false
     id 'net.minecraftforge.gradle' version '7.0.40' apply false
 }
@@ -52,14 +52,115 @@ tasks.register('collectReleaseJars') {
         dir.deleteDir()
         dir.mkdirs()
         def sums = new StringBuilder()
+        def table = new StringBuilder()
         allLoaders.each { name ->
             def jar = project(":${name}").ext.releaseJar.get().asFile
             def dest = new File(dir, jar.name)
             dest.bytes = jar.bytes
             def md = java.security.MessageDigest.getInstance('SHA-256')
             sums << md.digest(dest.bytes).encodeHex().toString() << '  ' << dest.name << '\n'
+            // リリースノートの表を CI が作るための情報（系統 / ローダー / ファイル名 / Java の版）
+            def era = name.endsWith('-legacy') ? 'legacy' : 'modern'
+            def loader = name - '-legacy'
+            table << [era, loader, dest.name, project(":${name}").ext.eraConfig.java].join('\t') << '\n'
         }
         new File(dir, 'SHA256SUMS.txt').text = sums.toString()
+        new File(dir, 'RELEASE_TABLE.tsv').text = table.toString()
         println sums
+    }
+}
+
+tasks.register('collectLocalJars') {
+    group = 'distribution'
+    description = 'GitHub Actions以外で、配布用jarをbuild/libsに集める'
+    dependsOn allLoaders.collect { ":${it}:remapOrJar" }
+    onlyIf { System.getenv('GITHUB_ACTIONS') != 'true' }
+    doLast {
+        def dir = layout.buildDirectory.dir('libs').get().asFile
+        dir.mkdirs()
+        allLoaders.each { name ->
+            def jar = project(":${name}").ext.releaseJar.get().asFile
+            copy {
+                from jar
+                into dir
+            }
+        }
+    }
+}
+
+tasks.named('build') {
+    finalizedBy 'collectLocalJars'
+}
+
+// 全バージョンの検証（ビルドは既定の版で 1 回だけ行い、検証は versions/ の全版で行う）。
+// 版ごとに別プロセスの Gradle で check を実行する（1 つの Gradle で版を切り替えると設定が混ざるため）。
+// 同時に走らせるとメモリが足りなくなるので、順番に実行する。
+def verifyModernVersions = file('versions').list()
+        .findAll { it.endsWith('.properties') && it != '1.21.11.properties' }
+        .collect { it - '.properties' }
+        .sort()
+def verifyGradleCommand = ['sh', "${rootDir}/gradlew", '--no-daemon', '--configure-on-demand']
+def verifyTaskProviders = []
+
+verifyModernVersions.each { mc ->
+    verifyTaskProviders << tasks.register("verifyMinecraft_${mc.replace('.', '_')}", Exec) {
+        group = 'verification'
+        description = "Minecraft ${mc} の check（fabric / neoforge / forge）を実行する"
+        workingDir rootDir
+        commandLine((verifyGradleCommand + [':fabric:check', ':neoforge:check', ':forge:check', "-Pmc=${mc}"]).collect { it.toString() })
+    }
+}
+
+verifyTaskProviders << tasks.register('verifyMinecraft_legacy', Exec) {
+    group = 'verification'
+    description = 'legacy（1.21.11）の check（fabric / neoforge / forge）を実行する'
+    workingDir rootDir
+    commandLine((verifyGradleCommand + [':fabric-legacy:check', ':neoforge-legacy:check', ':forge-legacy:check']).collect { it.toString() })
+}
+
+verifyTaskProviders.eachWithIndex { provider, index ->
+    if (index > 0) {
+        def previous = verifyTaskProviders[index - 1]
+        provider.configure { mustRunAfter(previous) }
+    }
+}
+
+tasks.register('verifyAllVersions') {
+    group = 'verification'
+    description = 'versions/ の全版（modern の各版と legacy）で check を実行する。ビルドは既定の版で 1 回だけ'
+    dependsOn verifyTaskProviders
+}
+
+// CI 用：指定した構成の jar を build/release にコピーし、リリース表の行（RELEASE_ENTRY-<構成>.tsv）を書く。
+// ビルドはしない（jar は同じジョブの remapOrJar で作ったものを使う）。
+// 使い方: ./gradlew writeReleaseEntries -PreleaseProjects=fabric,neoforge
+tasks.register('writeReleaseEntries') {
+    group = 'distribution'
+    description = '指定した構成の jar と表の行を build/release に書き出す（ビルドはしない）'
+    doLast {
+        def names = (findProperty('releaseProjects') ?: '').toString().split(',').findAll { it }
+        if (names.isEmpty()) {
+            throw new GradleException('-PreleaseProjects=<構成名,...> を指定してください')
+        }
+        def unknown = names - allLoaders
+        if (unknown) {
+            throw new GradleException("不明な構成名: ${unknown}（使えるのは ${allLoaders}）")
+        }
+        def dir = layout.buildDirectory.dir('release').get().asFile
+        dir.mkdirs()
+        names.each { name ->
+            def project = project(":${name}")
+            def jar = project.ext.releaseJar.get().asFile
+            if (!jar.isFile()) {
+                throw new GradleException("jar がありません（先に :${name}:remapOrJar を実行してください）: ${jar}")
+            }
+            def dest = new File(dir, jar.name)
+            dest.bytes = jar.bytes
+            def era = name.endsWith('-legacy') ? 'legacy' : 'modern'
+            def loader = name - '-legacy'
+            new File(dir, "RELEASE_ENTRY-${name}.tsv").text =
+                [era, loader, dest.name, project.ext.eraConfig.java].join('\t') + '\n'
+            println "書き出しました: ${dest.name}"
+        }
     }
 }

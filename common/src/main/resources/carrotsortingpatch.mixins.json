@@ -2,11 +2,15 @@
   "required": false,
   "minVersion": "0.8",
   "package": "io.github.countyclaaw4.carrotcraftsortingpatch.mixin",
+  "plugin": "io.github.countyclaaw4.carrotcraftsortingpatch.mixin.CarrotMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "client": [
     "AbstractContainerScreenMixin",
     "ClickGuardScreenMixin",
+    "ClickGuardScreen264Mixin",
     "ClickGuardGameModeMixin",
+    "TitleScreenToastMixin",
+    "TitleScreenToast264Mixin",
     "ipn.IpnAreaTypesMixin",
     "clientsort.ClientSortOperatorMixin"
   ],
